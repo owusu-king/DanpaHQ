@@ -1360,6 +1360,51 @@ export function getOrganizationTenancyRequests(organizationId: string) {
   );
 }
 
+/** A Property as the provider Home draws it. */
+export type HomeProperty = {
+  id: string;
+  title: string;
+  unit_count: number;
+  occupied_unit_count: number;
+  vacant_unit_count: number;
+  address: { locality_name?: string | null; region_name?: string | null } | null;
+  cover_url: string | null;
+  review_state: string;
+};
+
+/** An agreement a tenant accepted, as Home's recent activity draws it. */
+export type HomeAcceptedLease = {
+  id: string;
+  tenant_accepted_at: string;
+  tenant_name: string;
+  unit_label: string;
+};
+
+/**
+ * What the provider Home draws, read at once: counts for what is waiting, and
+ * full rows only for the few it shows (four Properties, seven agenda entries,
+ * five accepted agreements, three enquiries).
+ */
+export type ProviderHomeRead = {
+  summary: PortfolioHomeSummary;
+  properties: { count: number; needs_action: number; shown: HomeProperty[] };
+  open_application_count: number;
+  viewings: { count: number; upcoming: ViewingAgendaEntry[] };
+  leases: { draft_count: number; recently_accepted: HomeAcceptedLease[] };
+  enquiries?: { count: number; unread: number; latest: import("./sales").Enquiry[] };
+};
+
+/**
+ * The provider Home in one request. An older API has no such route and answers
+ * 404; the caller then reads the separate routes.
+ */
+export function getProviderHome(organizationId: string, withEnquiries: boolean) {
+  return authedFetch<ProviderHomeRead>(
+    `/organizations/${organizationId}/home/${withEnquiries ? "?enquiries=1" : ""}`,
+    { cache: "no-store" },
+  );
+}
+
 export function getOrganizationPortfolio(organizationId: string, view?: "finance") {
   return authedFetch<OrganizationPortfolio>(
     `/organizations/${organizationId}/portfolio/${view ? "?view=finance" : ""}`,

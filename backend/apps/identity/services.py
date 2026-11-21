@@ -1233,6 +1233,30 @@ def sign_out(*, session, reason: str = "user_signed_out") -> None:
     )
 
 
+def sign_out_with_refresh_token(refresh_token: str, *, everywhere: bool = False) -> int:
+    """End the session a browser's refresh cookie belongs to; return how many ended.
+
+    Ends the token's whole rotation family, not only its current row: a sign-out
+    presenting an already-rotated token is still this browser asking to leave,
+    and whatever its live successor is must not survive it. `everywhere` ends
+    every session of the account, as the signed-in route does.
+    """
+    session = (
+        Session.objects.select_related("user")
+        .filter(refresh_token_hash=hash_token(refresh_token))
+        .first()
+    )
+    if session is None:
+        return 0
+    if everywhere:
+        return sign_out_everywhere(user=session.user)
+    with transaction.atomic():
+        live = list(Session.objects.filter(family_id=session.family_id, revoked_at__isnull=True))
+        for row in live:
+            sign_out(session=row)
+    return len(live)
+
+
 @transaction.atomic
 def sign_out_everywhere(*, user, except_session=None, reason: str = "user_signed_out_all") -> int:
     queryset = Session.objects.filter(user=user, revoked_at__isnull=True)

@@ -37,7 +37,73 @@ def _media_relations():
 
 
 def prepare_listing_detail(listing: Listing) -> None:
+    """Load what the public detail asks for, once, instead of field by field.
+
+    Media and amenities for the Unit and its Property, and every check on the
+    Property, the Unit and the person who listed it, in one read. The checks
+    are handed to the same prepared attributes the Property and Unit lists use,
+    and primed into `apps.core.memo` for `trust_summary` and `current_for` —
+    which only holds inside a declared read, so call this within `memoized()`.
+    """
+    from apps.property.models import PropertyAmenity, PropertyProviderApplication, UnitAmenity
+    from apps.trust.models import SubjectType, Verification, VerificationKind, VerificationStatus
+    from apps.trust.services import prime_subject_verifications
+
+    unit = listing.unit
+    prop = unit.property
     prefetch_related_objects([listing], *_media_relations())
+    prefetch_related_objects(
+        [unit],
+        Prefetch(
+            "unit_amenities",
+            queryset=UnitAmenity.objects.filter(removed_at__isnull=True).select_related("amenity"),
+        ),
+    )
+    prefetch_related_objects(
+        [prop],
+        Prefetch(
+            "property_amenities",
+            queryset=PropertyAmenity.objects.filter(removed_at__isnull=True).select_related(
+                "amenity"
+            ),
+            to_attr="_property_list_amenities",
+        ),
+    )
+
+    subjects = {
+        SubjectType.PROPERTY: str(prop.pk),
+        SubjectType.SPACE: str(unit.pk),
+        SubjectType.USER: str(listing.created_by_id),
+    }
+    match = Q()
+    for subject_type, subject_id in subjects.items():
+        match |= Q(subject_type=subject_type, subject_id=subject_id)
+    rows = list(
+        Verification.objects.filter(match)
+        .select_related("queue_entry")
+        .prefetch_related("evidence")
+        .order_by("-created_at")
+    )
+    by_subject = {subject_type: [] for subject_type in subjects}
+    for row in rows:
+        by_subject[row.subject_type].append(row)
+
+    # The same shapes `prepare_property_reviews` and `prepare_unit_card_rows` give.
+    prop._property_list_verifications = by_subject[SubjectType.PROPERTY]
+    try:
+        prop._property_list_provider_application = prop.provider_application
+    except PropertyProviderApplication.DoesNotExist:
+        prop._property_list_provider_application = None
+    unit._condition_reviews = [
+        row
+        for row in by_subject[SubjectType.SPACE]
+        if row.kind == VerificationKind.SPACE_CONDITION
+        and row.status != VerificationStatus.SUPERSEDED
+    ]
+    for subject_type, subject_id in subjects.items():
+        prime_subject_verifications(
+            subject_type=subject_type, subject_ids=[subject_id], rows=by_subject[subject_type]
+        )
 
 
 def with_listing_cards(queryset: QuerySet[Listing]) -> QuerySet[Listing]:

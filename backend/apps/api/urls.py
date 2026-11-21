@@ -10,7 +10,7 @@ from django.urls import include, path
 from apps.application import views as application_views
 from apps.artisan import views as artisan_views
 from apps.billing.api import views as billing_views
-from apps.core.health import healthz, readyz
+from apps.core.health import client_address, healthz, readyz
 from apps.files import urls as files_urls
 from apps.files import views as files_views
 from apps.geo import views as geo_views
@@ -452,6 +452,11 @@ organization_patterns = [
         "organizations/<uuid:pk>/portfolio/",
         organization_views.OrganizationPortfolioView.as_view(),
         name="organization-portfolio",
+    ),
+    path(
+        "organizations/<uuid:pk>/home/",
+        organization_views.OrganizationHomeView.as_view(),
+        name="organization-home",
     ),
     path(
         "organizations/<uuid:pk>/finance/rent-tax-report/",
@@ -1024,6 +1029,7 @@ urlpatterns = [
     path("how-it-works/", PublicGuidesView.as_view(), name="how-it-works"),
     path("healthz/", healthz, name="healthz"),
     path("readyz/", readyz, name="readyz"),
+    path("healthz/client-address/", client_address, name="healthz-client-address"),
     path(
         "me/account-deletion/",
         operations_views.MyAccountDeletionView.as_view(),

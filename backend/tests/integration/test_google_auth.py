@@ -377,7 +377,7 @@ def test_google_browser_session_uses_existing_httponly_refresh_cookie(monkeypatc
     cookie = created.cookies.get("danpahq_refresh")
     assert cookie is not None
     assert cookie["httponly"]
-    assert cookie["samesite"] == "Lax"
+    assert cookie["samesite"] == "Strict"
 
 
 @pytest.mark.parametrize("platform", ["android", "ios"])

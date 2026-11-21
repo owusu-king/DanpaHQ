@@ -376,6 +376,47 @@ class TestListingLifecycle:
         ]
         assert StoredFile.objects.count() == file_count
 
+        # The page's reads are batched up front; the answer must be exactly the
+        # one the serializer gives when it reads everything itself.
+        import contextlib
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        import apps.listing.read_models as listing_read_models
+        import apps.listing.views as listing_views
+        from apps.property.models import Amenity, PropertyAmenity, UnitAmenity
+
+        water = Amenity.objects.create(name="Listing test borehole")
+        fence = Amenity.objects.create(name="Listing test wall")
+        gone = Amenity.objects.create(name="Listing test old fan")
+        UnitAmenity.objects.create(unit=unit_obj, amenity=water)
+        UnitAmenity.objects.create(unit=unit_obj, amenity=gone, removed_at=timezone.now())
+        PropertyAmenity.objects.create(property=property_obj, amenity=fence)
+        PropertyAmenity.objects.create(
+            property=property_obj, amenity=gone, removed_at=timezone.now()
+        )
+
+        url = f"/api/v1/listings/{listing.id}/"
+        with CaptureQueriesContext(connection) as batched_queries:
+            batched = APIClient().get(url)
+        original_prepare = listing_read_models.prepare_listing_detail
+        listing_read_models.prepare_listing_detail = lambda listing: None
+        original_memo = listing_views.memoized
+        listing_views.memoized = contextlib.nullcontext
+        try:
+            with CaptureQueriesContext(connection) as plain_queries:
+                plain = APIClient().get(url)
+        finally:
+            listing_read_models.prepare_listing_detail = original_prepare
+            listing_views.memoized = original_memo
+        assert batched.status_code == plain.status_code == 200
+        assert batched.data == plain.data
+        assert len(batched_queries) < len(plain_queries)
+        live = [row["name"] for row in batched.data["space"]["amenities"]]
+        assert live == ["Listing test borehole"]
+
         # A later revocation means those photographs are historical evidence,
         # not currently verified Property context for a public gallery.
         condition_review.status = VerificationStatus.REVOKED

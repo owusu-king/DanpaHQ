@@ -58,6 +58,18 @@ NATIONAL_ID_PEPPER = env("NATIONAL_ID_PEPPER", required=True)
 UNIT_ACCESS_CODE_PEPPER = env("UNIT_ACCESS_CODE_PEPPER", required=True)
 PASSPORT_SHARE_PEPPER = env("PASSPORT_SHARE_PEPPER", required=True)
 MANAGEMENT_CSRF_KEY = env("MANAGEMENT_CSRF_KEY", required=True)
+
+# The browser's refresh cookie belongs to the web origin (served through its
+# same-origin relay) and must never be set without Secure.
+REFRESH_COOKIE_NAME = "__Secure-danpahq_refresh"
+REFRESH_COOKIE_SECURE = True
+# Render's edge is the one proxy in front of the process.
+TRUSTED_PROXY_HOPS = env("TRUSTED_PROXY_HOPS", 1, cast=int)
+# Browsers reach the API through the web app's relay; without the shared secret
+# every browser would appear to come from the relay's address, and per-address
+# limits (sign-in codes above all) would be shared by everyone. `apps.core.checks`
+# fails the deploy check until it is set.
+WEB_RELAY_SECRET = env("WEB_RELAY_SECRET", "")
 RUNTIME_CONFIG_ENCRYPTION_KEY = env("RUNTIME_CONFIG_ENCRYPTION_KEY", required=True)
 
 # Start fail-closed until an operations administrator selects and configures the

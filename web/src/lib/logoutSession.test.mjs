@@ -52,15 +52,24 @@ test("logout waits for a pending cookie rotation and refuses its late access tok
   let finish;
   h.request((path, options) => path === "/auth/refresh/"
     ? new Promise((resolve) => { finish = resolve; })
-    : (revoked.push(options.headers.Authorization), Promise.resolve(null)));
+    : (revoked.push(options.headers?.Authorization ?? "cookie"), Promise.resolve(null)));
   const refreshing = h.api.getAccessToken();
   const refused = assert.rejects(refreshing, { status: 401 });
   await new Promise(setImmediate);
   const leaving = h.api.endSession();
   finish({ access_token: "late", expires_in: 900 });
   await Promise.all([refused, leaving]);
-  assert.deepEqual(revoked, ["Bearer late"]);
+  // The late token's session, then the cookie's: nothing outlives the logout.
+  assert.deepEqual(revoked, ["Bearer late", "cookie"]);
   await assert.rejects(h.api.getAccessToken(), { status: 401 });
+});
+
+test("logout without an access token still ends the cookie's session", async () => {
+  const h = harness();
+  const calls = [];
+  h.request((path, options) => (calls.push([path, options.headers?.Authorization ?? null]), Promise.resolve(null)));
+  await h.api.endSession();
+  assert.deepEqual(calls, [["/auth/sign-out/", null]]);
 });
 
 test("concurrent callers share one refresh rotation", async () => {

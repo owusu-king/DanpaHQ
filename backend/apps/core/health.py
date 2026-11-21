@@ -72,3 +72,21 @@ def readyz(request):
         },
         status=200 if healthy else 503,
     )
+
+
+def client_address(request):
+    """How this process sees the caller; 404 unless `CLIENT_ADDRESS_DIAGNOSTICS`.
+
+    For confirming `TRUSTED_PROXY_HOPS` on a new host: call it with a made-up
+    `X-Forwarded-For` and check `resolved` is your own address, not the made-up
+    one. It shows the caller only their own address and the proxy chain.
+    """
+    from django.http import Http404
+
+    from .client_address import diagnostics
+
+    if not getattr(settings, "CLIENT_ADDRESS_DIAGNOSTICS", False):
+        raise Http404
+    response = JsonResponse(diagnostics(request))
+    response["Cache-Control"] = "private, no-store"
+    return response

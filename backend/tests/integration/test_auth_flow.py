@@ -663,7 +663,11 @@ class TestWebRefreshCookie:
         cookie = response.cookies.get("danpahq_refresh")
         assert cookie is not None
         assert cookie["httponly"]
-        assert cookie["samesite"] == "Lax"
+        # Same-origin through the web relay: no cross-site request needs it.
+        assert cookie["samesite"] == "Strict"
+        assert cookie["path"] == "/api/v1/auth/"
+        assert not cookie["domain"]
+        assert cookie["secure"]
 
     def test_a_browser_can_refresh_with_an_empty_body(self, sms):
         client, _ = self._register_as("web", sms)
@@ -725,3 +729,76 @@ class TestWebRefreshCookie:
         assert response.status_code == 401
         assert response.data["error"]["code"] == "session_ended"
         assert response.data["error"]["message"] == "Your session has ended. Sign in again."
+
+    def test_a_cross_site_request_cannot_use_the_cookie(self, sms):
+        client, _ = self._register_as("web", sms)
+        refused = client.post(
+            "/api/v1/auth/refresh/", {}, format="json",
+            HTTP_X_CLIENT="web", HTTP_SEC_FETCH_SITE="cross-site",
+        )
+        assert refused.status_code == 403
+        # The web app's own origin, as the relay forwards it, is accepted.
+        allowed = client.post(
+            "/api/v1/auth/refresh/", {}, format="json",
+            HTTP_X_CLIENT="web", HTTP_ORIGIN="http://localhost:3000",
+            HTTP_SEC_FETCH_SITE="same-origin",
+        )
+        assert allowed.status_code == 200
+
+    def test_signing_out_with_only_the_cookie_ends_the_session(self, sms):
+        """An access token lapses on reload; the cookie must not outlive a sign-out."""
+        client, _ = self._register_as("web", sms)
+        stale = client.cookies["danpahq_refresh"].value
+        signed_out = client.post(
+            "/api/v1/auth/sign-out/", {}, format="json", HTTP_X_CLIENT="web",
+        )
+        assert signed_out.status_code == 204
+        assert signed_out.cookies["danpahq_refresh"].value == ""
+        client.cookies["danpahq_refresh"] = stale
+        again = client.post("/api/v1/auth/refresh/", {}, format="json", HTTP_X_CLIENT="web")
+        assert again.status_code == 401
+        assert again.data["error"]["code"] == "session_ended"
+
+    def test_a_stale_bearer_does_not_stop_a_cookie_sign_out(self, sms):
+        client, _ = self._register_as("web", sms)
+        stale = client.cookies["danpahq_refresh"].value
+        signed_out = client.post(
+            "/api/v1/auth/sign-out/", {}, format="json",
+            HTTP_X_CLIENT="web", HTTP_AUTHORIZATION="Bearer not-a-live-token",
+        )
+        assert signed_out.status_code == 204
+        client.cookies["danpahq_refresh"] = stale
+        assert client.post(
+            "/api/v1/auth/refresh/", {}, format="json", HTTP_X_CLIENT="web",
+        ).status_code == 401
+
+    def test_a_cross_site_sign_out_is_ignored(self, sms):
+        client, _ = self._register_as("web", sms)
+        response = client.post(
+            "/api/v1/auth/sign-out/", {}, format="json",
+            HTTP_X_CLIENT="web", HTTP_ORIGIN="https://foreign.example",
+        )
+        assert response.status_code == 204
+        assert "danpahq_refresh" not in response.cookies
+        # The session survives: a foreign page cannot sign anybody out.
+        assert client.post(
+            "/api/v1/auth/refresh/", {}, format="json", HTTP_X_CLIENT="web",
+        ).status_code == 200
+
+    def test_a_native_client_with_a_stale_bearer_is_still_told_to_refresh(self, sms):
+        """Mobile has no cookie: a 204 here would leave its session alive."""
+        from rest_framework.test import APIClient
+
+        response = APIClient().post(
+            "/api/v1/auth/sign-out/", {}, format="json",
+            HTTP_X_CLIENT="mobile", HTTP_AUTHORIZATION="Bearer not-a-live-token",
+        )
+        assert response.status_code == 401
+
+    def test_signing_out_with_nothing_is_not_an_error(self):
+        from rest_framework.test import APIClient
+
+        response = APIClient().post(
+            "/api/v1/auth/sign-out/", {}, format="json", HTTP_X_CLIENT="web",
+        )
+        assert response.status_code == 204

@@ -22,10 +22,15 @@ def _client_host(request) -> str:
 
 
 def _client_ip(request) -> str | None:
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
+    """The caller's address through the trusted proxies; see `client_address`."""
+    from . import client_address
+
+    request._client_address_original = {
+        "remote_addr": request.META.get("REMOTE_ADDR"),
+        "forwarded_for": request.META.get("HTTP_X_FORWARDED_FOR", ""),
+        "relayed": client_address.relayed(request.META),
+    }
+    return client_address.apply(request)
 
 
 class RequestContextMiddleware:

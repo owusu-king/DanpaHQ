@@ -373,6 +373,10 @@ REST_FRAMEWORK = {
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
     "EXCEPTION_HANDLER": "apps.api.exception_handler.handle",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Throttles identify a client by `REMOTE_ADDR`, which
+    # `apps.core.client_address` has already resolved through the trusted
+    # proxies. Left unset, DRF keys on the raw `X-Forwarded-For` the client wrote.
+    "NUM_PROXIES": 0,
     "DEFAULT_THROTTLE_RATES": {
         "anon": "60/min",
         "user": "600/min",
@@ -446,6 +450,33 @@ CORS_ALLOW_HEADERS = [
 
 MANAGEMENT_SESSION_TTL_SECONDS = 12 * 60 * 60
 MANAGEMENT_CSRF_KEY = env("MANAGEMENT_CSRF_KEY", SECRET_KEY)
+
+#: Independent read sections of one request (the provider Home) run side by
+#: side on their own database connections; see `apps.core.parallel`. 1 runs
+#: them inline. The pool is the most extra connections one process holds for
+#: it: count it with gunicorn workers when sizing the database pooler.
+READ_PARALLELISM = env("READ_PARALLELISM", 3, cast=int)
+READ_PARALLELISM_POOL = env("READ_PARALLELISM_POOL", 4, cast=int)
+
+# --- Browser session and client address --------------------------------------
+#: The browser's refresh cookie; see `apps.identity.browser_session`.
+#: Production names it with the `__Secure-` prefix. `None` means "unless DEBUG".
+REFRESH_COOKIE_NAME = "danpahq_refresh"
+REFRESH_COOKIE_SECURE = None
+
+#: How many reverse proxies in front of this process append the address they
+#: received to `X-Forwarded-For`. The client address is the entry the outermost
+#: of them added, counted from the right; entries to its left were written by
+#: the client and are never trusted. 0: the TCP peer (`REMOTE_ADDR`) is the
+#: client. See `apps.core.client_address`.
+TRUSTED_PROXY_HOPS = env("TRUSTED_PROXY_HOPS", 0, cast=int)
+#: Shared with the web app's same-origin relay (`web/functions/api/v1`). A call
+#: carrying it was relayed for the browser named in `X-Danpa-Client-IP`. Empty:
+#: no relay is trusted, and that header is ignored.
+WEB_RELAY_SECRET = env("WEB_RELAY_SECRET", "")
+#: Temporarily answer `GET /api/v1/healthz/client-address/` with how this
+#: process sees the caller, to confirm `TRUSTED_PROXY_HOPS` on a new host.
+CLIENT_ADDRESS_DIAGNOSTICS = env("CLIENT_ADDRESS_DIAGNOSTICS", False, cast=bool)
 
 # --- Storage ----------------------------------------------------------------
 STORAGES = {

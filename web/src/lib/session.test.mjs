@@ -5,8 +5,13 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
+const apiBase = {
+  API_BASE_URL: "https://api.example.test",
+  browserApi: () => ({ base: "https://api.example.test", credentials: "include", relayed: false }),
+};
 const modules = new Map([
-  ["@/lib/apiBase", { API_BASE_URL: "https://api.example.test" }],
+  ["@/lib/apiBase", apiBase],
+  ["./apiBase", apiBase],
   ["./device", { getWebDeviceContext: () => ({ platform: "web" }) }],
 ]);
 const storage = new Map();

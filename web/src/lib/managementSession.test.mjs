@@ -47,7 +47,7 @@ function harness(fetchImplementation) {
       },
       require: (name) => {
         if (name === "react" || name === "react/jsx-runtime") return require(name);
-        if (name === "@/lib/apiBase") return { API_BASE_URL: "https://api.example.test/api/v1" };
+        if (name === "@/lib/apiBase") return { API_BASE_URL: "https://api.example.test/api/v1", browserApi: () => ({ base: "https://api.example.test/api/v1", credentials: "include", relayed: false }) };
         if (name === "@/lib/mfa") {
           const exports = {};
           vm.runInNewContext(ts.transpileModule(readFileSync(new URL("./mfa.ts", import.meta.url), "utf8"), {

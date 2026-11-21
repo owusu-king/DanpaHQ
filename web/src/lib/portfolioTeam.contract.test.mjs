@@ -269,14 +269,14 @@ test("provider Home is a control center that only states what it can calculate",
   assert.match(providerHome, /viewing\.status !== "confirmed" \|\| !viewing\.confirmed_starts_at/);
   // Enquiries are read only where the role operates Properties, and open over
   // the page rather than leaving it.
-  assert.match(providerHome, /readsEnquiries \? section\(listEnquiries\("seller"\)/);
+  assert.match(providerHome, /getProviderHome\(selected\.id, readsEnquiries\)/);
   assert.match(providerHome, /openEnquiries\(\{ id: row\.id, side: "seller" \}\)/);
   assert.match(providerHome, /<PortfolioRing/);
   assert.match(providerHome, /share=\{unitCount \? occupied \/ unitCount : 0\}/);
   assert.match(providerHome, /<ProviderFinanceChart/);
   assert.match(providerHome, /home-attention-panel/);
   assert.match(providerHome, /Recent activity/);
-  assert.match(providerHome, /propertiesNeedingAction/);
+  assert.match(providerHome, /properties\.needs_action/);
   assert.doesNotMatch(providerHome, /Upcoming viewings|Agreement flow|Ready for online rent collection/);
   assert.match(chart, /href="\/payments"/);
 

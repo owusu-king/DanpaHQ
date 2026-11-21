@@ -53,6 +53,40 @@ def property_management_expression(*, user):
     )
 
 
+def property_counts() -> dict:
+    """Active and occupied Unit counts per Property, as annotations.
+
+    The same rules as the Properties list (`property_list_queryset`): active
+    Units, and distinct Units with a live occupancy pending its lease or active.
+    """
+    from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
+    from django.db.models.functions import Coalesce
+
+    from apps.occupancy.models import Occupancy
+
+    from .models import Unit
+
+    def counted(rows, group, field="pk", *, distinct=False):
+        value = rows.order_by().values(group).annotate(value=Count(field, distinct=distinct))
+        return Coalesce(
+            Subquery(value.values("value")[:1], output_field=IntegerField()),
+            Value(0),
+            output_field=IntegerField(),
+        )
+
+    occupied = Occupancy.objects.filter(
+        property_id=OuterRef("pk"),
+        ended_at__isnull=True,
+        status__in=["pending_lease", "active"],
+    )
+    return {
+        "_home_unit_count": counted(
+            Unit.objects.filter(property_id=OuterRef("pk"), is_active=True), "property_id"
+        ),
+        "_home_occupied_unit_count": counted(occupied, "property_id", "unit_id", distinct=True),
+    }
+
+
 def property_list_queryset(queryset, *, user):
     """Add every relational value the Property collection reads."""
     from django.db.models import (

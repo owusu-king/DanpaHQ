@@ -452,7 +452,12 @@ function PortalNav({
   onNavigate?: () => void;
 }) {
   const nav = useRef<HTMLElement>(null);
-  const { activeContext } = useSession();
+  const { state, activeContext } = useSession();
+  // Home reads sale enquiries only for a role that operates properties.
+  const portfolioAccess = state.status === "signed_in"
+    ? state.me.contexts.find((context) => context.id === activeContext)?.access
+    : undefined;
+  const readsEnquiries = portfolioAccess ? portfolioAccess.can.operate_properties : true;
   const glide = useGlide(nav, {
     link: ".portal-nav-link",
     current: '.portal-nav-link[aria-current="page"]',
@@ -489,9 +494,9 @@ function PortalNav({
               aria-current={current === item.href ? "page" : undefined}
               title={collapsed ? item.label : undefined}
               onClick={onNavigate}
-              onPointerEnter={() => prefetchProviderRoute(item.href, activeContext)}
-              onFocus={() => prefetchProviderRoute(item.href, activeContext)}
-              onTouchStart={() => prefetchProviderRoute(item.href, activeContext)}
+              onPointerEnter={() => prefetchProviderRoute(item.href, activeContext, readsEnquiries)}
+              onFocus={() => prefetchProviderRoute(item.href, activeContext, readsEnquiries)}
+              onTouchStart={() => prefetchProviderRoute(item.href, activeContext, readsEnquiries)}
             >
               <Icon name={item.icon} />
               {/*

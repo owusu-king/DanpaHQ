@@ -30,7 +30,7 @@ test("prefetched reads are short-lived, single-use, per session and dropped by a
 test("the portal navigation prefetches on hover, focus and touch", () => {
   const shell = read("src/components/portal/PortalShell.tsx");
   for (const event of ["onPointerEnter", "onFocus", "onTouchStart"]) {
-    assert.match(shell, new RegExp(`${event}=\\{\\(\\) => prefetchProviderRoute\\(item\\.href, activeContext\\)\\}`));
+    assert.match(shell, new RegExp(`${event}=\\{\\(\\) => prefetchProviderRoute\\(item\\.href, activeContext, readsEnquiries\\)\\}`));
   }
 });
 

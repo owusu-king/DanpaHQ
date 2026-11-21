@@ -11,9 +11,7 @@
 
 import { prefetchReads } from "@/lib/auth";
 import {
-  countOpenApplications,
-  getHostViewingAgenda,
-  getOrganizationHome,
+  getProviderHome,
   getOrganizationPortfolio,
   getOrganizationTenancyRequests,
   getPortfolioContracts,
@@ -28,15 +26,9 @@ import {
 } from "@/lib/console";
 import { listOrganizationMaintenance } from "@/lib/maintenance";
 
-const PROVIDER_READS: Record<string, (organization: string) => void> = {
-  "/home": (organization) => {
-    const scope = { organization };
-    void getOrganizationHome(organization);
-    void listOrganizationProperties(organization);
-    void countOpenApplications(scope);
-    void getHostViewingAgenda(scope);
-    void listGrantedLeases(scope);
-  },
+/** `readsEnquiries` mirrors Home's own rule, so the prefetched path is the one it asks for. */
+const PROVIDER_READS: Record<string, (organization: string, readsEnquiries: boolean) => void> = {
+  "/home": (organization, readsEnquiries) => void getProviderHome(organization, readsEnquiries),
   "/properties": (organization) => void listProperties({ organization }),
   "/units": (organization) => void listPortfolioUnits(organization),
   "/tenants": (organization) => void getOrganizationPortfolio(organization),
@@ -60,7 +52,11 @@ const PROVIDER_READS: Record<string, (organization: string) => void> = {
 const recent = new Map<string, number>();
 
 /** Prefetch the reads behind `href` for the Portfolio in `activeContext`, if known. */
-export function prefetchProviderRoute(href: string, activeContext: string | null | undefined) {
+export function prefetchProviderRoute(
+  href: string,
+  activeContext: string | null | undefined,
+  readsEnquiries = true,
+) {
   const reads = PROVIDER_READS[href];
   if (!reads || !activeContext?.startsWith("organization:")) return;
   // Hovering back and forth should not repeat the work every time.
@@ -69,5 +65,5 @@ export function prefetchProviderRoute(href: string, activeContext: string | null
   if (now - (recent.get(key) ?? 0) < 2_000) return;
   recent.set(key, now);
   const organization = activeContext.slice("organization:".length);
-  prefetchReads(() => reads(organization));
+  prefetchReads(() => reads(organization, readsEnquiries));
 }

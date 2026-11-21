@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 from uuid import uuid4
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -28,7 +27,7 @@ from apps.core.exceptions import (
     ValidationFailed,
 )
 
-from . import services
+from . import browser_session, services
 from .authentication import require_live_session
 from .email_verification import EmailDelivery
 from .models import (
@@ -71,7 +70,6 @@ from .serializers import (
     VerifyChallengeSerializer,
     VerifyPasswordResetSerializer,
 )
-from .services import REFRESH_TOKEN_TTL_DAYS
 from .throttling import (
     GoogleAuthThrottle,
     OtpSendIPThrottle,
@@ -169,11 +167,8 @@ class VerifyChallengeView(APIView):
         )
 
 
-#: Where a browser's refresh token lives. Scoped to the auth endpoints so it is
-#: not attached to every API request, which keeps its exposure to the two calls
-#: that actually need it.
-REFRESH_COOKIE = "danpahq_refresh"
-REFRESH_COOKIE_PATH = "/api/v1/auth/"
+#: Where a browser's refresh token lives: see `browser_session`.
+REFRESH_COOKIE_PATH = browser_session.REFRESH_COOKIE_PATH
 
 
 def _mfa_response(payload):
@@ -183,15 +178,7 @@ def _mfa_response(payload):
 
 
 def _is_browser(request) -> bool:
-    """Browsers get a cookie; native apps get the token in the body.
-
-    The split is deliberate. A browser cannot hold a secret safely in script -
-    anything JavaScript can read, injected JavaScript can steal - so the refresh
-    token goes somewhere script cannot reach. A mobile app has the Keychain and
-    the Keystore, which are better than a cookie, and no XSS surface to worry
-    about.
-    """
-    return request.headers.get("X-Client", "").strip().lower() == "web"
+    return browser_session.is_browser(request)
 
 
 def _token_response(request, payload: dict, *, status_code: int = status.HTTP_200_OK) -> Response:
@@ -202,18 +189,7 @@ def _token_response(request, payload: dict, *, status_code: int = status.HTTP_20
     refresh_token = payload.pop("refresh_token", None)
     response = Response(payload, status=status_code)
     if refresh_token:
-        response.set_cookie(
-            REFRESH_COOKIE,
-            refresh_token,
-            max_age=REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60,
-            httponly=True,
-            # Same-site covers localhost:3000 -> localhost:8000 and
-            # app.example.com -> api.example.com, because "site" ignores the
-            # port and the subdomain. Strict would break the sign-in redirect.
-            samesite="Lax",
-            secure=not settings.DEBUG,
-            path=REFRESH_COOKIE_PATH,
-        )
+        browser_session.set_refresh_cookie(response, refresh_token)
     return response
 
 
@@ -231,10 +207,9 @@ class RefreshView(APIView):
     def post(self, request):
         token = request.data.get("refresh_token")
         if not token and _is_browser(request):
-            origin = request.headers.get("Origin")
-            if origin and origin not in settings.CORS_ALLOWED_ORIGINS:
+            if not browser_session.cookie_request_allowed(request):
                 raise PermissionDenied("This site cannot refresh your session.")
-            token = request.COOKIES.get(REFRESH_COOKIE)
+            token = request.COOKIES.get(browser_session.refresh_cookie_name())
         if not token:
             raise SessionEnded()
         payload = DeviceContextSerializer(data=request.data)
@@ -271,17 +246,57 @@ class RefreshView(APIView):
 
 
 class SignOutView(APIView):
-    permission_classes = [IsAuthenticated]
+    """POST /auth/sign-out — end this session, or every session (`everywhere`).
+
+    A signed-in caller is identified by its access token. A browser whose
+    access token has already lapsed (a reload, a long idle) still holds its
+    refresh cookie, and signing out must end that too, or the cookie would
+    quietly sign the person back in; so the cookie alone is accepted here,
+    under the same cross-site rules as a refresh. Signing out is never refused
+    for want of a session: there is then nothing left to end.
+    """
+
+    permission_classes = [AllowAny]
+
+    def perform_authentication(self, request):
+        # A stale or revoked bearer must not stop a sign-out; the cookie, if
+        # any, still names the session to end.
+        from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
+
+        try:
+            request.user  # noqa: B018 - evaluates authentication
+        except (AuthenticationFailed, NotAuthenticated):
+            # Only a browser holding a usable cookie has another way to name
+            # its session. Anyone else (mobile) keeps the 401, refreshes and
+            # retries, or the session would stay alive behind a "signed out".
+            if not browser_session.refresh_cookie(request):
+                raise
+            from django.contrib.auth.models import AnonymousUser
+
+            request._authenticator = None
+            request.user = AnonymousUser()
+            request.auth = None
 
     def post(self, request):
-        session = require_live_session(request)
-        if request.data.get("everywhere"):
-            count = services.sign_out_everywhere(user=request.user)
-            response = Response({"signed_out": count})
+        everywhere = bool(request.data.get("everywhere"))
+        count = None
+        if request.user and request.user.is_authenticated:
+            session = require_live_session(request)
+            if everywhere:
+                count = services.sign_out_everywhere(user=request.user)
+            else:
+                services.sign_out(session=session)
         else:
-            services.sign_out(session=session)
-            response = Response(status=status.HTTP_204_NO_CONTENT)
-        response.delete_cookie(REFRESH_COOKIE, path=REFRESH_COOKIE_PATH)
+            token = browser_session.refresh_cookie(request)
+            if token:
+                count = services.sign_out_with_refresh_token(token, everywhere=everywhere)
+        response = (
+            Response({"signed_out": count or 0})
+            if everywhere
+            else Response(status=status.HTTP_204_NO_CONTENT)
+        )
+        if browser_session.cookie_request_allowed(request):
+            browser_session.clear_refresh_cookie(response)
         return response
 
 

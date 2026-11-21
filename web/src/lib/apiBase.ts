@@ -41,3 +41,36 @@ function resolve(): string {
 }
 
 export const API_BASE_URL = resolve();
+
+/**
+ * The web origins served next to a same-origin relay of their API, by the
+ * Pages Function in `functions/api/v1/`.
+ */
+const SAME_ORIGIN_API: Record<string, string> = {
+  "https://danpahq.com": "https://api.danpahq.com/api/v1",
+  "https://staging.danpahq.com": "https://api-staging.danpahq.com/api/v1",
+};
+
+export type BrowserApi = { base: string; credentials: RequestCredentials; relayed: boolean };
+
+/**
+ * Where this page sends every API call, sessions included.
+ *
+ * On a web origin paired with its API, the page's own origin: no CORS
+ * preflight, and the session cookies (the refresh token, a Management
+ * session) belong to this origin, host-only and `SameSite=Strict`, sent only
+ * to the API paths they are scoped to. Anywhere else (local development, a
+ * preview deployment), the API directly, with cross-origin credentials.
+ *
+ * `NEXT_PUBLIC_API_PROXY=off` at build time calls the API directly instead.
+ * Sessions do not carry across that switch: cookies set on one origin are not
+ * sent to the other, so everyone signs in again once.
+ */
+export function browserApi(): BrowserApi {
+  const relayed = typeof window !== "undefined"
+    && process.env.NEXT_PUBLIC_API_PROXY !== "off"
+    && SAME_ORIGIN_API[window.location.origin] === API_BASE_URL;
+  return relayed
+    ? { base: `${window.location.origin}/api/v1`, credentials: "same-origin", relayed }
+    : { base: API_BASE_URL, credentials: "include", relayed };
+}

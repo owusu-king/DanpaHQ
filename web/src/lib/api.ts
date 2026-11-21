@@ -7,7 +7,7 @@
  * and parsing of the one error envelope the API returns.
  */
 
-import { API_BASE_URL } from "@/lib/apiBase";
+import { API_BASE_URL, browserApi } from "@/lib/apiBase";
 
 export type ApiError = {
   code: string;
@@ -97,7 +97,9 @@ export async function apiFetch<T>(
   init: ApiRequestInit = {},
 ): Promise<T> {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, idempotencyKey, maxAttempts, sameOrigin = false, signal: caller, ...rest } = init;
-  const base = sameOrigin ? "/api" : BASE_URL;
+  // Every call goes to this page's own origin where the API is relayed there.
+  const api = browserApi();
+  const base = sameOrigin ? "/api" : api.base;
   const method = (rest.method ?? "GET").toUpperCase();
   const attempts = maxAttempts ?? (method === "GET" ? 3 : 1);
   const id = requestId();
@@ -117,7 +119,7 @@ export async function apiFetch<T>(
       const response = await fetch(`${base}${path}`, {
         ...rest,
         signal: controller.signal,
-        credentials: sameOrigin ? "omit" : "include",
+        credentials: sameOrigin ? "omit" : api.credentials,
         headers: {
           "Content-Type": "application/json",
           "X-Request-ID": id,

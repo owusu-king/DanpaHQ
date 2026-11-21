@@ -12,7 +12,8 @@
  *   rotation looks like token reuse and would sign the reviewer out mid-decision.
  */
 
-import { apiBaseUrl, apiFetch, ApiFailure, type ApiRequestInit } from "./api";
+import { apiFetch, ApiFailure, type ApiRequestInit } from "./api";
+import { browserApi } from "./apiBase";
 import { getWebDeviceContext } from "./device";
 import type { Me } from "./session";
 
@@ -62,8 +63,12 @@ export async function endSession() {
   clearAccessToken();
   // Let any cookie rotation finish before the final cookie deletion.
   await inFlight?.catch(() => undefined);
-  if (token) await apiFetch("/auth/sign-out/", {
-    method: "POST", body: JSON.stringify({}), headers: { Authorization: `Bearer ${token}` },
+  // Always ask the server to end the session. Without an access token in
+  // memory (a reload, a long idle) the refresh cookie alone names it; leaving
+  // it alive would let it sign this browser straight back in.
+  await apiFetch("/auth/sign-out/", {
+    method: "POST", body: JSON.stringify({}),
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
   }).catch(() => undefined);
 }
 
@@ -252,8 +257,9 @@ async function sendAuthed<T>(path: string, init: ApiRequestInit): Promise<T> {
 
 /** Authenticated binary download for immutable documents. */
 export async function authedBlob(path: string): Promise<Blob> {
-  const send = (bearer: string) => fetch(`${apiBaseUrl()}${path}`, {
-    credentials: "include",
+  const api = browserApi();
+  const send = (bearer: string) => fetch(`${api.base}${path}`, {
+    credentials: api.credentials,
     headers: { Authorization: `Bearer ${bearer}`, "X-Client": "web" },
   });
   const token = await getAccessToken();

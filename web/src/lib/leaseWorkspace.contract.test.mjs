@@ -65,14 +65,19 @@ test("provider agreement details use the frozen record and deliberate actions", 
 
 test("provider Home surfaces saved agreements that still need sending", () => {
   const home = read("web/app/home/page.tsx");
+  // The API counts drafts (`apps.organization.home`, checked against the
+  // granted-leases route in tests/home_contract.py); an older API is counted
+  // here from that route.
+  const api = read("backend/apps/organization/home.py");
+  assert.match(api, /"draft_leases": _Count\(leases\.filter\(status=LeaseStatus\.DRAFT\)/);
   assert.match(home, /listGrantedLeases/);
-  assert.match(home, /lease\.status === "draft"/);
+  assert.match(home, /row\.status === "draft"/);
   // Home names drafts in its attention list and nowhere else. The Draft/Sent
   // pipeline panel was removed from the dashboard deliberately: Home answers
   // "what needs me", and a pipeline of everything in flight is the Leases
   // workspace's job. A draft that needs sending is still surfaced, because that
   // one *is* waiting on the provider.
-  assert.match(home, /drafts\.length/);
+  assert.match(home, /leases\.draft_count \? \{ label: "Agreements to send"/);
   assert.doesNotMatch(home, /function FlowStage/);
   assert.doesNotMatch(home, /Agreement flow/);
 });

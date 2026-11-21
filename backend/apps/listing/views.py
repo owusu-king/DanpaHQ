@@ -102,8 +102,8 @@ class ListingDetailView(APIView):
 
         if (not listing.is_live or unit_is_occupied(listing.unit)) and not managed:
             raise NotFound("We could not find that listing.")
-        read_models.prepare_listing_detail(listing)
         with memoized():
+            read_models.prepare_listing_detail(listing)
             return Response(ListingDetailSerializer(listing).data)
 
 

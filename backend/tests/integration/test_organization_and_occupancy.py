@@ -505,6 +505,15 @@ class TestOrganizationAuthorization:
         ))
         assert len(finance_queries) < len(full_queries)
 
+        # The one-read Home tells the same story as the six routes it replaced,
+        # for less work and a smaller answer. Last, because it runs enough
+        # queries to rotate the query log the captures above are read from.
+        from tests.home_contract import assert_home_matches_routes
+
+        measured = assert_home_matches_routes(owner_api, organization.id)
+        assert measured["home_queries"] < measured["apart_queries"]
+        assert measured["home_bytes"] < measured["apart_bytes"]
+
         outsider_api = APIClient()
         sign_in_as(outsider_api, user=stranger)
         assert (
@@ -513,6 +522,7 @@ class TestOrganizationAuthorization:
         )
         assert outsider_api.get(f"{portfolio_url}?view=home").status_code == 404
         assert outsider_api.get(f"{portfolio_url}?view=finance").status_code == 404
+        assert outsider_api.get(f"/api/v1/organizations/{organization.id}/home/").status_code == 404
 
     def test_payment_attention_counts_only_claims_the_provider_still_owes(
         self, address, approve_provider, registered, sign_in_as

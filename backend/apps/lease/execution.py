@@ -122,9 +122,11 @@ def evidence_from(request) -> dict:
     if request is None:
         return {}
     meta = getattr(request, "META", {}) or {}
-    forwarded = (meta.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
+    # `REMOTE_ADDR` is already the caller's address through the trusted proxies
+    # (`apps.core.client_address`); the first `X-Forwarded-For` entry is
+    # whatever the client chose to write, which is no evidence at all.
     return {
-        "ip_address": forwarded or meta.get("REMOTE_ADDR") or None,
+        "ip_address": meta.get("REMOTE_ADDR") or None,
         "user_agent": (meta.get("HTTP_USER_AGENT") or "")[:300],
     }
 

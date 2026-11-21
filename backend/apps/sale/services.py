@@ -555,12 +555,13 @@ def mark_enquiry_read(*, enquiry: SaleEnquiry, user) -> None:
         setattr(enquiry, field, enquiry.last_message_at)
 
 
-def _enquiry_inbox_rows():
+def with_inbox_preview(rows):
+    """Add what an inbox row draws: the sale, the buyer and the latest message."""
     latest = SaleEnquiryMessage.objects.filter(enquiry_id=OuterRef("pk")).order_by(
         "-created_at", "-id"
     )
     return (
-        SaleEnquiry.objects.select_related("sale__property__address__locality", "buyer")
+        rows.select_related("sale__property__address__locality", "buyer")
         .annotate(
             preview_body=Subquery(latest.values("body")[:1]),
             preview_author_id=Subquery(latest.values("author_id")[:1]),
@@ -569,21 +570,39 @@ def _enquiry_inbox_rows():
     )
 
 
+def _enquiry_inbox_rows():
+    return with_inbox_preview(SaleEnquiry.objects.all())
+
+
+def seller_enquiry_rows(user):
+    """Enquiries on a property this person may sell, as one query, unordered.
+
+    Whether someone manages a property is decided per property (ownership,
+    management relationships, Portfolio roles and assignments). That used to be
+    asked in Python of every sale on the platform with any enquiry, so the cost
+    grew with everyone's activity. `property_management_expression` is the same
+    rule in SQL (the Properties list already relies on it), so the database
+    narrows to this person's sales.
+    """
+    from apps.property.models import Property
+    from apps.property.read_models import property_management_expression
+
+    sales = SaleListing.objects.all()
+    if not getattr(user, "is_staff", False):
+        managed = (
+            Property.all_objects.annotate(
+                _sale_can_manage=property_management_expression(user=user)
+            )
+            .filter(_sale_can_manage=True)
+            .values("pk")
+        )
+        sales = sales.filter(property__in=managed)
+    return SaleEnquiry.objects.filter(sale__in=sales.values("pk"))
+
+
 def enquiries_for_seller(user):
     """Every enquiry on a property this person may sell, newest conversation first."""
-    from apps.organization.services import can_manage_property
-
-    rows = _enquiry_inbox_rows()
-    # Managing a property is decided per property (Portfolio roles, assignments),
-    # so this narrows to the sales first and asks once per property.
-    sale_ids = [
-        sale.id
-        for sale in SaleListing.objects.select_related("property").filter(
-            id__in=rows.values("sale_id")
-        )
-        if can_manage_property(prop=sale.property, user=user)
-    ]
-    return rows.filter(sale_id__in=sale_ids)
+    return with_inbox_preview(seller_enquiry_rows(user))
 
 
 def enquiries_for_buyer(user):

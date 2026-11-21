@@ -350,6 +350,33 @@ class OrganizationPortfolioView(APIView):
         return response
 
 
+class OrganizationHomeView(APIView):
+    """GET /organizations/<id>/home/ — what the provider Home draws, in one read.
+
+    Home used to make six requests and each read its whole collection, which
+    Home then counted and cut to three or four rows. This reads the counts in
+    one statement and full rows only for what is shown; see
+    `apps.organization.home`. `?enquiries=1` adds the seller inbox glance for a
+    role that operates properties.
+    """
+
+    permission_classes = [IsAuthenticated, IsPhoneVerified]
+
+    def get(self, request, pk):
+        from .home import provider_home
+
+        organization = services.get_organization_or_404(pk, request.user)
+        with memoized():
+            payload = provider_home(
+                organization=organization,
+                user=request.user,
+                with_enquiries=request.query_params.get("enquiries") == "1",
+            )
+        response = Response(payload)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
 class OrganizationRentTaxReportView(APIView):
     permission_classes = [IsAuthenticated, IsPhoneVerified]
 

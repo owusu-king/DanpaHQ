@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "include": ["/api/portfolio-home/*"],
+  "include": ["/api/portfolio-home/*", "/api/v1/*"],
   "exclude": []
 }

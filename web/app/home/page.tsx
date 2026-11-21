@@ -19,9 +19,12 @@ import {
   listGrantedLeases,
   getHostViewingAgenda,
   getOrganizationHome,
+  getProviderHome,
+  type HomeAcceptedLease,
+  type HomeProperty,
+  type ProviderHomeRead,
   type PortfolioHomeSummary,
   type PortfolioHomeTenant,
-  type Property,
   type ViewingAgendaEntry,
 } from "@/lib/console";
 import { propertyNextStep } from "@/lib/providerSetup";
@@ -875,6 +878,73 @@ type AgendaItem = {
  * projection. Maintenance is absent because Danpa HQ has no maintenance domain
  * yet, and a panel reading "No open issue" would be a promise.
  */
+type ProviderHomeDetails = Omit<ProviderHomeRead, "summary">;
+
+const EMPTY_HOME: ProviderHomeDetails = {
+  properties: { count: 0, needs_action: 0, shown: [] },
+  open_application_count: 0,
+  viewings: { count: 0, upcoming: [] },
+  leases: { draft_count: 0, recently_accepted: [] },
+};
+
+const NEEDS_ACTION = ["changes_required", "rejected", "suspended", "expired"];
+
+/**
+ * Home from the separate routes, for an API that predates the one read, shaped
+ * the way the one read answers. A section that fails is reported, not fatal;
+ * the Portfolio summary failing is.
+ */
+async function readHomeApart(organizationId: string, withEnquiries: boolean) {
+  const scope = { organization: organizationId };
+  const [summary, properties, applications, viewings, leases, enquiries] = await Promise.allSettled([
+    getOrganizationHome(organizationId),
+    listOrganizationProperties(organizationId),
+    countOpenApplications(scope),
+    getHostViewingAgenda(scope),
+    listGrantedLeases(scope),
+    withEnquiries ? listEnquiries("seller") : Promise.resolve(null),
+  ]);
+  if (summary.status === "rejected") throw summary.reason;
+  const value = <T,>(result: PromiseSettledResult<T>) => (result.status === "fulfilled" ? result.value : null);
+  const propertyRows = value(properties) ?? [];
+  const leaseRows = value(leases) ?? [];
+  const enquiryRows = value(enquiries);
+  const details: ProviderHomeDetails = {
+    properties: {
+      count: propertyRows.length,
+      needs_action: propertyRows.filter((row) => NEEDS_ACTION.includes(row.verification.review_state)).length,
+      shown: propertyRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        unit_count: row.unit_count,
+        occupied_unit_count: row.occupied_unit_count,
+        vacant_unit_count: row.vacant_unit_count,
+        address: row.address ?? null,
+        cover_url: row.cover_url ?? null,
+        review_state: row.verification.review_state,
+      })),
+    },
+    open_application_count: value(applications) ?? 0,
+    viewings: value(viewings) ?? { count: 0, upcoming: [] },
+    leases: {
+      draft_count: leaseRows.filter((row) => row.status === "draft").length,
+      recently_accepted: leaseRows
+        .filter((row) => row.tenant_accepted_at)
+        .map((row) => ({
+          id: row.id,
+          tenant_accepted_at: row.tenant_accepted_at as string,
+          tenant_name: row.tenant_name,
+          unit_label: row.unit_label,
+        })),
+    },
+    ...(enquiryRows
+      ? { enquiries: { count: enquiryRows.length, unread: enquiryRows.filter((row) => row.unread).length, latest: enquiryRows } }
+      : {}),
+  };
+  const failed = [properties, applications, viewings, leases, enquiries].some((result) => result.status === "rejected");
+  return { summary: summary.value, details, failed };
+}
+
 function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | null }) {
   const provider = me.capabilities.provider;
   // The Portfolio being operated and what this person's role reaches in it. A
@@ -884,13 +954,9 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
     (context) => context.type === "organization" && context.id === activeContext,
   ) ?? me.contexts.find((context) => context.type === "organization") ?? null;
   const access = portfolioContext?.access ?? null;
-  const [properties, setProperties] = useState<Property[]>([]);
   const [organization, setOrganization] = useState<{ id: string; name: string } | null>(null);
-  const [applicationCount, setApplicationCount] = useState(0);
-  const [viewings, setViewings] = useState<{ count: number; upcoming: ViewingAgendaEntry[] }>({ count: 0, upcoming: [] });
-  const [grantedLeases, setGrantedLeases] = useState<Lease[]>([]);
+  const [home, setHome] = useState<ProviderHomeDetails>(EMPTY_HOME);
   const [portfolio, setPortfolio] = useState<PortfolioHomeSummary | null>(null);
-  const [enquiries, setEnquiries] = useState<Enquiry[]>([]);
   const [loading, setLoading] = useState(true);
   const [detailsLoading, setDetailsLoading] = useState(true);
   const [detailsFailed, setDetailsFailed] = useState(false);
@@ -902,15 +968,6 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
   useEffect(() => {
     if (!provider.workspace_access) return;
     let cancelled = false;
-    async function section<T>(request: Promise<T>, apply: (result: T) => void) {
-      try {
-        const value = await request;
-        if (!cancelled) apply(value);
-      } catch {
-        if (!cancelled) setDetailsFailed(true);
-      }
-    }
-
     async function load() {
       try {
         const selected = selectedId
@@ -923,19 +980,28 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
           return;
         }
 
-        const overview = getOrganizationHome(selected.id);
-        const scope = { organization: selected.id };
-        // Each section can render as soon as its own response arrives.
-        void Promise.all([
-          section(listOrganizationProperties(selected.id), setProperties),
-          section(countOpenApplications(scope), setApplicationCount),
-          section(getHostViewingAgenda(scope), setViewings),
-          section(listGrantedLeases(scope), setGrantedLeases),
-          readsEnquiries ? section(listEnquiries("seller"), setEnquiries) : undefined,
-        ]).then(() => { if (!cancelled) setDetailsLoading(false); });
-
-        const summary = await overview;
-        if (!cancelled) setPortfolio(summary);
+        // One request for the whole page. An older API has no such route;
+        // then the separate routes are read and shaped the same way.
+        let read: ProviderHomeRead | null = null;
+        try {
+          read = await getProviderHome(selected.id, readsEnquiries);
+        } catch (cause) {
+          if (!(cause instanceof ApiFailure && cause.status === 404)) throw cause;
+        }
+        if (cancelled) return;
+        if (read) {
+          const { summary, ...details } = read;
+          setHome(details);
+          setPortfolio(summary);
+          setDetailsLoading(false);
+          return;
+        }
+        const apart = await readHomeApart(selected.id, readsEnquiries);
+        if (cancelled) return;
+        setHome(apart.details);
+        setDetailsFailed(apart.failed);
+        setDetailsLoading(false);
+        setPortfolio(apart.summary);
       } catch (cause) {
         if (!cancelled) {
           setError(cause instanceof ApiFailure ? cause.error.message : "We could not load your Portfolio right now.");
@@ -967,13 +1033,9 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
   const available = counts?.vacant_units ?? 0;
   const occupancy = unitCount ? Math.round((occupied / unitCount) * 100) : 0;
 
-  const propertiesNeedingAction = properties.filter((row) =>
-    ["changes_required", "rejected", "suspended", "expired"].includes(row.verification.review_state),
-  );
+  const { properties, viewings, leases, enquiries } = home;
   const paymentsAwaitingYou = money?.payment_records_awaiting_you ?? 0;
-  const tenancyRequestCount = applicationCount + (counts?.pending_join_requests ?? 0);
-  const drafts = grantedLeases.filter((lease) => lease.status === "draft");
-  const unreadEnquiries = enquiries.filter((row) => row.unread).length;
+  const tenancyRequestCount = home.open_application_count + (counts?.pending_join_requests ?? 0);
 
   // Name the problem on the left, quantify it on the right. The count used to
   // be welded into the label ("3 tenancy requests"), which reads fine in a
@@ -982,14 +1044,14 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
   const attention = [
     money?.overdue_minor ? { label: "Rent overdue", meta: "Past its due date", value: formatMoney({ minor: money.overdue_minor, currency: "GHS" }), action: "Follow up", href: "/payments", icon: "payments", tone: "danger" } : null,
     money?.settlement_attention_minor ? { label: "Payout needs review", meta: "A settlement failed or reversed", value: formatMoney({ minor: money.settlement_attention_minor, currency: "GHS" }), action: "Review", href: "/payments", icon: "payments", tone: "danger" } : null,
-    propertiesNeedingAction.length ? { label: "Property needs an update", meta: "Read the note, then resubmit", value: String(propertiesNeedingAction.length), action: "Resubmit", href: "/properties", icon: "verification", tone: "danger" } : null,
+    properties.needs_action ? { label: "Property needs an update", meta: "Read the note, then resubmit", value: String(properties.needs_action), action: "Resubmit", href: "/properties", icon: "verification", tone: "danger" } : null,
     paymentsAwaitingYou ? { label: "Payments to confirm", meta: "Confirm or dispute what was recorded", value: String(paymentsAwaitingYou), action: "Confirm", href: "/payments", icon: "payments", tone: "warning" } : null,
     tenancyRequestCount ? { label: "Tenancy requests", meta: "Decide who rents", value: String(tenancyRequestCount), action: "Decide", href: "/applications", icon: "applications", tone: "warning" } : null,
     viewings.count ? { label: "Viewing requests", meta: "Offer times or reply", value: String(viewings.count), action: "Reply", href: "/viewings", icon: "viewings", tone: "warning" } : null,
-    drafts.length ? { label: "Agreements to send", meta: "Saved but not yet offered", value: String(drafts.length), action: "Send", href: "/documents?view=leases&show=send", icon: "leases", tone: "warning" } : null,
+    leases.draft_count ? { label: "Agreements to send", meta: "Saved but not yet offered", value: String(leases.draft_count), action: "Send", href: "/documents?view=leases&show=send", icon: "leases", tone: "warning" } : null,
   ].filter((item): item is ProviderAttention => item !== null);
 
-  const ranked = [...properties].sort((left, right) =>
+  const ranked = [...properties.shown].sort((left, right) =>
     right.unit_count - left.unit_count
     || right.occupied_unit_count - left.occupied_unit_count
     || left.title.localeCompare(right.title),
@@ -1009,7 +1071,7 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
     return <div className="home-workspace home-provider"><Notice tone="error" title={error} /></div>;
   }
 
-  const propertyCount = counts?.properties ?? properties.length;
+  const propertyCount = counts?.properties ?? properties.count;
   // A Portfolio with nothing in it gets a beginning, not a wall of zeroes.
   if (propertyCount === 0) {
     return (
@@ -1122,7 +1184,7 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
                 </svg>
               </Link>
             </div>
-            <RecentActivity portfolio={portfolio} leases={grantedLeases} />
+            <RecentActivity portfolio={portfolio} leases={leases.recently_accepted} />
           </section>
         </div>
 
@@ -1158,8 +1220,8 @@ function ProviderHome({ me, activeContext }: { me: Me; activeContext: string | n
             {attention.length > 6 ? <p className="home-more">{attention.length - 6} more in their workspaces</p> : null}
           </section>
 
-          {enquiries.length ? (
-            <EnquiriesGlance enquiries={enquiries} unread={unreadEnquiries} />
+          {enquiries?.count ? (
+            <EnquiriesGlance enquiries={enquiries.latest} unread={enquiries.unread} />
           ) : null}
 
           {featuredProperty ? <PropertyHighlight property={featuredProperty} others={ranked.slice(1, 4)} /> : null}
@@ -1327,7 +1389,7 @@ function EnquiriesGlance({ enquiries, unread }: { enquiries: Enquiry[]; unread: 
   );
 }
 
-function PropertyHighlight({ property, others }: { property: Property; others: Property[] }) {
+function PropertyHighlight({ property, others }: { property: HomeProperty; others: HomeProperty[] }) {
   const occupied = property.occupied_unit_count;
   const total = property.unit_count;
   const occupancy = total ? Math.round((occupied / total) * 100) : 0;
@@ -1495,7 +1557,7 @@ function RecentActivity({
   leases,
 }: {
   portfolio: PortfolioHomeSummary | null;
-  leases: Lease[];
+  leases: HomeAcceptedLease[];
 }) {
   // What happened, where it happened, and what it was worth. Split into three
   // fields rather than one sentence so the amounts form a column the eye can

@@ -27,6 +27,7 @@ SECRETS = {
         "RUNTIME_CONFIG_ENCRYPTION_KEY",
         "STORAGE_SIGNING_KEY",
         "RESEND_API_KEY",
+        "WEB_RELAY_SECRET",
     )
 }
 
@@ -215,3 +216,19 @@ def test_staging_retains_production_security_and_reports_its_environment():
         "storage": "s3",
         "secure_cookies": True,
     }
+
+
+def test_deploy_check_fails_until_the_web_relay_secret_is_set():
+    """Browsers would otherwise all share the relay's address for rate limits."""
+    result = subprocess.run(
+        [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "WARNING",
+         "--settings=config.settings.production"],
+        cwd=BACKEND,
+        env=production_env(
+            RENDER_EXTERNAL_HOSTNAME="danpahq-api.onrender.com", WEB_RELAY_SECRET=""
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "core.W001" in result.stderr

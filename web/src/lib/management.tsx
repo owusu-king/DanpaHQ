@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { API_BASE_URL } from "@/lib/apiBase";
+import { browserApi } from "@/lib/apiBase";
 import { isMFAChallenge, type MFAChallenge, type MFAConfirmation } from "@/lib/mfa";
 
 export type ManagementUser = {
@@ -29,7 +29,6 @@ export class ManagementFailure extends Error {
   }
 }
 
-const BASE_URL = API_BASE_URL;
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const DEFAULT_TIMEOUT_MS = 30_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,10 +80,11 @@ export async function managementFetch<T>(
     }, Math.max(1, timeoutMs));
 
     try {
-      const response = await fetch(`${BASE_URL}/management${path}`, {
+      const api = browserApi();
+      const response = await fetch(`${api.base}/management${path}`, {
         ...requestInit,
         signal: controller.signal,
-        credentials: "include",
+        credentials: api.credentials,
         headers: {
           "Content-Type": "application/json",
           "X-Client": "management",

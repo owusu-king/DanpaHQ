@@ -10,6 +10,22 @@ from apps.property.models import Amenity
 from .models import Listing, ListingMedia, ListingStatus, RentPeriod, SavedListing
 
 
+def _live_unit_amenities(unit):
+    """A Unit's current amenities, from `prepare_listing_detail` when it ran."""
+    prefetched = getattr(unit, "_prefetched_objects_cache", {}).get("unit_amenities")
+    if prefetched is None:
+        return unit.unit_amenities.filter(removed_at__isnull=True).select_related("amenity")
+    return [row for row in prefetched if row.removed_at is None]
+
+
+def _live_property_amenities(prop):
+    """A Property's current amenities, from `prepare_listing_detail` when it ran."""
+    prepared = getattr(prop, "_property_list_amenities", None)
+    if prepared is None:
+        return prop.property_amenities.filter(removed_at__isnull=True).select_related("amenity")
+    return [row for row in prepared if row.removed_at is None]
+
+
 class AmenitySerializer(serializers.ModelSerializer):
     class Meta:
         model = Amenity
@@ -488,10 +504,7 @@ class ListingDetailSerializer(ListingSerializer):
             "has_private_toilet": unit.has_private_toilet,
             "has_private_kitchen": unit.has_private_kitchen,
             "has_air_conditioning": unit.has_air_conditioning,
-            "amenities": UnitAmenitySerializer(
-                unit.unit_amenities.filter(removed_at__isnull=True).select_related("amenity"),
-                many=True,
-            ).data,
+            "amenities": UnitAmenitySerializer(_live_unit_amenities(unit), many=True).data,
             "photos": UnitMediaSerializer(
                 unit.media.all(),
                 many=True,
@@ -541,10 +554,7 @@ class ListingDetailSerializer(ListingSerializer):
                 }
                 for photo in self._verified_property_photos(obj)
             ],
-            "amenities": PropertyAmenitySerializer(
-                prop.property_amenities.filter(removed_at__isnull=True).select_related("amenity"),
-                many=True,
-            ).data,
+            "amenities": PropertyAmenitySerializer(_live_property_amenities(prop), many=True).data,
             # The Ghana-specific facts that decide what living here costs and
             # feels like. They are columns on the property rather than amenity
             # rows because each is a single choice from a fixed set, not a

@@ -37,6 +37,12 @@ services:
       # The staging web origin on Cloudflare Pages.
       - key: CORS_ALLOWED_ORIGINS
         value: https://staging.danpahq.com
+      # Shared with the web app's same-origin relay (Cloudflare Pages project →
+      # Settings → Variables and Secrets → WEB_RELAY_SECRET, as a secret). It lets
+      # the relay vouch for each browser's address; the deploy check fails
+      # without it. Any long random value, the same on both sides.
+      - key: WEB_RELAY_SECRET
+        sync: false
 
       # --- Supabase (Session pooler, IPv4) ---------------------------------
       # Project → Connect → Session pooler. Not the direct connection: that
