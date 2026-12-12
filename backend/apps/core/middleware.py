@@ -4,6 +4,7 @@ import logging
 import time
 import uuid
 
+from . import query_timing
 from .context import RequestContext, get_context, set_context
 
 logger = logging.getLogger("api.request")
@@ -61,11 +62,17 @@ class RequestContextMiddleware:
         request.request_id = request_id
 
         started = time.monotonic()
-        response = self.get_response(request)
+        with query_timing.timing() as db:
+            response = self.get_response(request)
         duration_ms = round((time.monotonic() - started) * 1000, 2)
 
         response[REQUEST_ID_HEADER] = request_id
-        response["Server-Timing"] = f"app;dur={duration_ms}"
+        # `db` is time inside the database driver (round trips, planning,
+        # execution, fetching); `app` minus `db` is roughly Python. See
+        # `query_timing` for why `db` can exceed `app` on parallel reads.
+        response["Server-Timing"] = (
+            f'app;dur={duration_ms}, db;dur={db.milliseconds};desc="{db.count} queries"'
+        )
         logger.info(
             "request host=%s path=%s",
             get_context().client_host or "-",
@@ -80,6 +87,8 @@ class RequestContextMiddleware:
                 "host": get_context().client_host,
                 "status_code": response.status_code,
                 "duration_ms": duration_ms,
+                "db_ms": db.milliseconds,
+                "db_queries": db.count,
             },
         )
         return response

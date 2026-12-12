@@ -29,6 +29,8 @@ _LONG_DIGITS = re.compile(r"\b\d{9,}\b")
 STRUCTURED_KEYS = (
     "event",
     "duration_ms",
+    "db_ms",
+    "db_queries",
     "status_code",
     "status",
     "path",
