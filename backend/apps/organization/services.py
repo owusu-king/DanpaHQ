@@ -464,13 +464,29 @@ def properties_for_user(user, *, include_archived: bool = False):
         ended_at__isnull=True,
     ).values_list("property_id", flat=True)
     manager = Property.all_objects if include_archived else Property.objects
-    return manager.filter(
-        Q(owner=user)
-        | Q(managed_by=user)
-        | Q(relationships__user=user, relationships__ended_at__isnull=True)
-        | Q(id__in=assigned_property_ids)
-        | Q(id__in=full_org_property_ids)
-    ).distinct()
+    return _properties_by_id(
+        manager,
+        manager.filter(
+            Q(owner=user)
+            | Q(managed_by=user)
+            | Q(relationships__user=user, relationships__ended_at__isnull=True)
+            | Q(id__in=assigned_property_ids)
+            | Q(id__in=full_org_property_ids)
+        ),
+    )
+
+
+def _properties_by_id(manager, matching):
+    """`matching`'s Properties, once each, as a queryset with no join of its own.
+
+    The scope filters cross to-many relations, so `matching` can repeat a row.
+    The old answer was `.distinct()` on the outer queryset, and every caller
+    then added `select_related`: PostgreSQL had to plan a DISTINCT over every
+    column of every joined table, 15-35 ms of planning per statement for rows
+    that execute in about 1 ms. An `id IN (subquery)` removes the duplicates
+    the same way and leaves the outer query free to widen.
+    """
+    return manager.filter(id__in=matching.values("id"))
 
 
 def properties_for_organization_member(*, organization: Organization, user, include_archived=False):
@@ -479,7 +495,8 @@ def properties_for_organization_member(*, organization: Organization, user, incl
     membership = active_membership(organization=organization, user=user)
     if membership is None:
         return Property.objects.none()
-    rows = (Property.all_objects if include_archived else Property.objects).filter(
+    manager = Property.all_objects if include_archived else Property.objects
+    rows = manager.filter(
         organization_relationships__organization=organization,
         organization_relationships__ended_at__isnull=True,
     )
@@ -488,7 +505,7 @@ def properties_for_organization_member(*, organization: Organization, user, incl
             member_assignments__membership=membership,
             member_assignments__ended_at__isnull=True,
         )
-    return rows.distinct()
+    return _properties_by_id(manager, rows)
 
 
 def properties_in_scope(*, user, organization=None):
